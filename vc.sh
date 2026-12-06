@@ -1,198 +1,160 @@
-#!/bin/bash
-
-# ANSI Color Codes
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-BLUE='\033[0;34m'
-CYAN='\033[0;36m'
-YELLOW='\033[1;33m'
-WHITE='\033[1;37m'
-NC='\033[0m' # No Color
-
-STORAGE_DIR="/var/lib/ONION VM"
-
-# Centralized Branding Header
-show_branding_banner() {
-    echo -e "${CYAN}┌────────────────────────────────────────┐${NC}"
-    echo -e "${CYAN}│                                        │${NC}"
-    echo -e "${CYAN}│             ${WHITE}ONION VM${CYAN}                │${NC}"
-    echo -e "${CYAN}│          ${WHITE}ADVANCED HOSTING${CYAN}              │${NC}"
-    echo -e "${CYAN}│                                        │${NC}"
-    echo -e "${CYAN}└────────────────────────────────────────┘${NC}"
-    echo -e "         ${WHITE}Powered by ONION VM${NC}\n"
-}
-
-init_system_check() {
-    if ! command -v qemu-system-x86_64 &> /dev/null; then
-        echo -e "🔧 ${BLUE}[INFO]${NC} Installing QEMU Emulation Toolkit..."
-        sudo apt-get update -y && sudo apt-get install -y qemu-system-x86 qemu-utils wget curl screen > /dev/null 2>&1
-    fi
-    sudo mkdir -p "$STORAGE_DIR"
-}
-
-show_main_menu() {
-    clear
-    show_branding_banner
-    echo -e "📋 ${YELLOW}Main Menu:${NC}"
-    echo -e " 1) 🆕 Create a new VM"
-    echo -e " 2) 📜 List Created VMs"
-    echo -e " 3) 🛑 Stop a Running VM"
-    echo -e " 4) 🚀 Start a Stopped VM"
-    echo -e " 5) ❌ Delete a VM"
-    echo -e " 0) 👋 Exit"
-    echo ""
-    echo -ne "🎯 ${RED}[INPUT]${NC} 🎯 Enter your choice: "
-    read -r main_choice
-
-    case $main_choice in
-        1) show_os_menu ;;
-        2) list_vms ;;
-        3) stop_vm ;;
-        4) start_vm ;;
-        5) delete_vm ;;
-        0) echo -e "\n👋 Exiting... Thank you for using ONION VM!"; exit 0 ;;
-        *) echo -e "\n❌ Invalid option."; sleep 1; show_main_menu ;;
-    esac
-}
-
-deploy_qemu_vm() {
-    local os_label=$1
-    local image_url=$2
-    
-    echo -ne "💾 Enter a custom unique name for this VM (e.g., myvm1): "
-    read -r vm_name
-    if [ -z "$vm_name" ]; then vm_name="${os_label}_vm"; fi
-
-    local disk_path="${STORAGE_DIR}/${vm_name}.qcow2"
-
-    # Strict running process verification
-    if sudo screen -list | grep -q "deup_${vm_name}"; then
-        echo -e "${RED}❌ Error: A VM named '$vm_name' is already running!${NC}"
-        echo -e "${YELLOW}👉 Please stop it first or choose a different name.${NC}"
-        read -p "Press Enter to return..."
-        show_main_menu
-    fi
-
-    echo -e "⏳ Setting up $vm_name... Powered by ONION VM"
-    
-    if [ ! -f "$disk_path" ]; then
-        echo -e "📦 ${BLUE}[INFO]${NC} Downloading template archive..."
-        sudo wget -q --show-progress "$image_url" -O "$disk_path"
-        sudo qemu-img resize "$disk_path" +20G > /dev/null 2>&1
-    fi
-
-    # Launching with background detached screen layer
-    sudo screen -dmS "deup_${vm_name}" qemu-system-x86_64 \
-        -hda "$disk_path" \
-        -m 32G \
-        -nographic \
-        -netdev user,id=net0,hostfwd=tcp::2222-:22 \
-        -device e1000,netdev=net0 \
-        -accel tcg
-
-    echo -e "${GREEN}✓ VM $vm_name initiated successfully in the background!${NC}"
-    sleep 2 && show_main_menu
-}
-
-list_vms() {
-    clear
-    show_branding_banner
-    echo -e "📜 ${YELLOW}Active ONION VM Virtual Machines:${NC}"
-    echo -e "------------------------------------------------"
-    
-    local files=("${STORAGE_DIR}"/*.qcow2)
-    if [ ! -e "${files[0]}" ]; then
-        echo -e "   No VMs found."
-    else
-        printf "%-20s %-15s\n" "VM Name" "Status"
-        printf "%-20s %-15s\n" "-------" "------"
-        for f in "${STORAGE_DIR}"/*.qcow2; do
-            local name=$(basename "$f" .qcow2)
-            if sudo screen -list | grep -q "deup_${name}"; then
-                printf "%-20s ${GREEN}%-15s${NC}\n" "$name" "RUNNING"
-            else
-                printf "%-20s ${RED}%-15s${NC}\n" "$name" "STOPPED"
+                        new_hostname="${new_hostname:-$HOSTNAME}"
+                        if validate_input "name" "$new_hostname"; then
+                            HOSTNAME="$new_hostname"
+                            break
+                        fi
+                    done
+                    ;;
+                2)
+                    while true; do
+                        read -p "$(print_status "INPUT" "Enter new username (current: $USERNAME): ")" new_username
+                        new_username="${new_username:-$USERNAME}"
+                        if validate_input "username" "$new_username"; then
+                            USERNAME="$new_username"
+                            break
+                        fi
+                    done
+                    ;;
+                3)
+                    while true; do
+                        read -s -p "$(print_status "INPUT" "Enter new password (current: ****): ")" new_password
+                        new_password="${new_password:-$PASSWORD}"
+                        echo
+                        if [ -n "$new_password" ]; then
+                            PASSWORD="$new_password"
+                            break
+                        else
+                            print_status "ERROR" "Password cannot be empty"
+                        fi
+                    done
+                    ;;
+                4)
+                    while true; do
+                        read -p "$(print_status "INPUT" "Enter new SSH port (current: $SSH_PORT): ")" new_ssh_port
+                        new_ssh_port="${new_ssh_port:-$SSH_PORT}"
+                        if validate_input "port" "$new_ssh_port"; then
+                            # Check if port is already in use
+                            if [ "$new_ssh_port" != "$SSH_PORT" ] && ss -tln 2>/dev/null | grep -q ":$new_ssh_port "; then
+                                print_status "ERROR" "Port $new_ssh_port is already in use"
+                            else
+                                SSH_PORT="$new_ssh_port"
+                                break
+                            fi
+                        fi
+                    done
+                    ;;
+                5)
+                    while true; do
+                        read -p "$(print_status "INPUT" "Enable GUI mode? (y/n, current: $GUI_MODE): ")" gui_input
+                        gui_input="${gui_input:-}"
+                        if [[ "$gui_input" =~ ^[Yy]$ ]]; then 
+                            GUI_MODE=true
+                            break
+                        elif [[ "$gui_input" =~ ^[Nn]$ ]]; then
+                            GUI_MODE=false
+                            break
+                        elif [ -z "$gui_input" ]; then
+                            # Keep current value if user just pressed Enter
+                            break
+                        else
+                            print_status "ERROR" "Please answer y or n"
+                        fi
+                    done
+                    ;;
+                6)
+                    read -p "$(print_status "INPUT" "Additional port forwards (current: ${PORT_FORWARDS:-None}): ")" new_port_forwards
+                    PORT_FORWARDS="${new_port_forwards:-$PORT_FORWARDS}"
+                    ;;
+                7)
+                    while true; do
+                        read -p "$(print_status "INPUT" "Enter new memory in MB (current: $MEMORY): ")" new_memory
+                        new_memory="${new_memory:-$MEMORY}"
+                        if validate_input "number" "$new_memory"; then
+                            MEMORY="$new_memory"
+                            break
+                        fi
+                    done
+                    ;;
+                8)
+                    while true; do
+                        read -p "$(print_status "INPUT" "Enter new CPU count (current: $CPUS): ")" new_cpus
+                        new_cpus="${new_cpus:-$CPUS}"
+                        if validate_input "number" "$new_cpus"; then
+                            CPUS="$new_cpus"
+                            break
+                        fi
+                    done
+                    ;;
+                9)
+                    while true; do
+                        read -p "$(print_status "INPUT" "Enter new disk size (current: $DISK_SIZE): ")" new_disk_size
+                        new_disk_size="${new_disk_size:-$DISK_SIZE}"
+                        if validate_input "size" "$new_disk_size"; then
+                            DISK_SIZE="$new_disk_size"
+                            break
+                        fi
+                    done
+                    ;;
+                0)
+                    return 0
+                    ;;
+                *)
+                    print_status "ERROR" "Invalid selection"
+                    continue
+                    ;;
+            esac
+            
+            # Recreate seed image with new configuration if user/password/hostname changed
+            if [[ "$edit_choice" -eq 1 || "$edit_choice" -eq 2 || "$edit_choice" -eq 3 ]]; then
+                print_status "INFO" "Updating cloud-init configuration..."
+                setup_vm_image
+            fi
+            
+            # Save configuration
+            save_vm_config
+            
+            read -p "$(print_status "INPUT" "Continue editing? (y/N): ")" continue_editing
+            if [[ ! "$continue_editing" =~ ^[Yy]$ ]]; then
+                break
             fi
         done
     fi
-    echo -e "------------------------------------------------"
-    read -p "Press Enter to return to main menu..." && show_main_menu
 }
 
-stop_vm() {
-    echo -ne "🛑 Enter the name of the VM to STOP: "
-    read -r vm_name
-    if sudo screen -list | grep -q "deup_${vm_name}"; then
-        sudo screen -S "deup_${vm_name}" -X quit
-        echo -e "${GREEN}✓ VM $vm_name has been safely stopped and disk lock released.${NC}"
-    else
-        echo -e "${RED}❌ VM is not running or doesn't exist.${NC}"
-    fi
-    sleep 2 && show_main_menu
-}
-
-start_vm() {
-    echo -ne "🚀 Enter the name of the VM to START: "
-    read -r vm_name
-    local disk_path="${STORAGE_DIR}/${vm_name}.qcow2"
-
-    if [ -f "$disk_path" ]; then
-        if sudo screen -list | grep -q "deup_${vm_name}"; then
-            echo -e "${YELLOW}⚠️ VM is already active and locked!${NC}"
-        else
-            sudo screen -dmS "deup_${vm_name}" qemu-system-x86_64 \
-                -hda "$disk_path" \
-                -m 32G \
-                -nographic \
-                -netdev user,id=net0,hostfwd=tcp::2222-:22 \
-                -device e1000,netdev=net0 \
-                -accel tcg
-            echo -e "${GREEN}✓ VM $vm_name started successfully in the background.${NC}"
-        fi
-    else
-        echo -e "${RED}❌ Disk image not found!${NC}"
-    fi
-    sleep 2 && show_main_menu
-}
-
-delete_vm() {
-    echo -ne "❌ Enter the name of the VM to DELETE permanently: "
-    read -r vm_name
-    local disk_path="${STORAGE_DIR}/${vm_name}.qcow2"
-
-    if [ -f "$disk_path" ]; then
-        sudo screen -S "deup_${vm_name}" -X quit > /dev/null 2>&1
-        sudo rm -f "$disk_path"
-        echo -e "${GREEN}✓ VM $vm_name deleted completely.${NC}"
-    else
-        echo -e "${RED}❌ VM not found.${NC}"
-    fi
-    sleep 2 && show_main_menu
-}
-
-show_os_menu() {
-    clear
-    show_branding_banner
-    echo -e "📋 ${BLUE}[INFO]${NC} 🌐 Select an OS template to boot:"
-    echo " 1) Ubuntu 22.04"
-    echo " 2) Ubuntu 24.04"
-    echo " 3) Debian 12"
-    echo " 4) Proxmox VE (Base)"
-    echo " 0) Back"
-    echo ""
-    echo -ne "🎯 ${RED}[INPUT]${NC} 🎯 Enter your choice: "
-    read -r os_choice
-
-    case $os_choice in
-        1) deploy_qemu_vm "ubuntu22" "https://cloud-images.ubuntu.com/jammy/current/jammy-server-cloudimg-amd64-disk-kvm.img" ;;
-        2) deploy_qemu_vm "ubuntu24" "https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img" ;;
-        3) deploy_qemu_vm "debian12" "https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-generic-amd64.qcow2" ;;
-        4) deploy_qemu_vm "proxmox" "https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-generic-amd64.qcow2" ;;
-        0) show_main_menu ;;
-        *) echo -e "❌ Invalid choice!"; sleep 1; show_os_menu ;;
-    esac
-}
-
-# Run the complete workflow
-init_system_check
-show_main_menu
+# Function to resize VM disk
+resize_vm_disk() {
+    local vm_name=$1
+    
+    if load_vm_config "$vm_name"; then
+        print_status "INFO" "Current disk size: $DISK_SIZE"
+        
+        while true; do
+            read -p "$(print_status "INPUT" "Enter new disk size (e.g., 50G): ")" new_disk_size
+            if validate_input "size" "$new_disk_size"; then
+                if [[ "$new_disk_size" == "$DISK_SIZE" ]]; then
+                    print_status "INFO" "New disk size is the same as current size. No changes made."
+                    return 0
+                fi
+                
+                # Check if new size is smaller than current (not recommended)
+                local current_size_num=${DISK_SIZE%[GgMm]}
+                local new_size_num=${new_disk_size%[GgMm]}
+                local current_unit=${DISK_SIZE: -1}
+                local new_unit=${new_disk_size: -1}
+                
+                # Convert both to MB for comparison
+                if [[ "$current_unit" =~ [Gg] ]]; then
+                    current_size_num=$((current_size_num * 1024))
+                fi
+                if [[ "$new_unit" =~ [Gg] ]]; then
+                    new_size_num=$((new_size_num * 1024))
+                fi
+                
+                if [[ $new_size_num -lt $current_size_num ]]; then
+                    print_status "WARN" "Shrinking disk size is not recommended and may cause data loss!"
+                    read -p "$(print_status "INPUT" "Are you sure you want to continue? (y/N): ")" confirm_shrink
+                    if [[ ! "$confirm_shrink" =~ ^[Yy]$ ]]; then
+                        print_status "INFO" "Disk resize cancelled."
+                        return 0
+                    fi
+                fi
