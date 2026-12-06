@@ -1,10 +1,9 @@
 
 #!/bin/bash
-set -Eeuo pipefail
 
 # ==========================================
-#              ONION VM
-#         Powered by not Mr Onion
+#             ONION VM
+#        Powered by not Mr Onion
 # ==========================================
 
 RED='\033[0;31m'
@@ -13,253 +12,342 @@ BLUE='\033[0;34m'
 CYAN='\033[0;36m'
 YELLOW='\033[1;33m'
 WHITE='\033[1;37m'
+MAGENTA='\033[0;35m'
 NC='\033[0m'
 
-VM_DIR="/var/lib/onionvm"
+STORAGE_DIR="/var/lib/onionvm"
+SESSION_PREFIX="onion_"
 
-banner() {
-    clear 2>/dev/null || true
-    echo -e "${CYAN}"
-    echo "  ┌────────────────────────────────────────┐"
-    echo "  │                                        │"
-    echo -e "  │              ${WHITE}ONION VM${CYAN}                 │"
-    echo "  │          ADVANCED VIRTUALIZATION       │"
-    echo "  │                                        │"
-    echo "  └────────────────────────────────────────┘"
-    echo -e "${NC}"
-    echo -e "       ${WHITE}Powered by not Mr Onion${NC}\n"
+show_branding_banner() {
+    echo -e "${CYAN}┌────────────────────────────────────────┐${NC}"
+    echo -e "${CYAN}│                                        │${NC}"
+    echo -e "${CYAN}│              ${WHITE}🧅 ONION VM${CYAN}                │${NC}"
+    echo -e "${CYAN}│          ${WHITE}ADVANCED HOSTING${CYAN}              │${NC}"
+    echo -e "${CYAN}│                                        │${NC}"
+    echo -e "${CYAN}└────────────────────────────────────────┘${NC}"
+    echo -e "       ${WHITE}⚡ Powered by not Mr Onion${NC}\n"
 }
 
-pause() {
+pause_menu() {
     echo
-    read -rp "Press Enter to continue..."
+    read -rp "👉 Press Enter to continue..."
 }
 
-fail() {
-    echo -e "${RED}[ERROR] $1${NC}"
-    exit 1
+validate_vm_name() {
+    [[ "$1" =~ ^[a-zA-Z0-9_-]+$ ]] && [[ ${#1} -le 40 ]]
 }
 
-require_number() {
-    [[ "$2" =~ ^[0-9]+$ ]] || fail "$1 must be a number."
+session_running() {
+    sudo screen -list 2>/dev/null |
+        grep -qE "[0-9]+\.${SESSION_PREFIX}${1}[[:space:]]"
 }
 
-install_dependencies() {
-    banner
-    echo -e "${BLUE}[INFO] Checking dependencies...${NC}"
+init_system_check() {
+    if ! command -v qemu-system-x86_64 >/dev/null 2>&1 ||
+       ! command -v screen >/dev/null 2>&1; then
 
-    command -v sudo >/dev/null 2>&1 || fail "sudo is required."
+        echo -e "🔧 ${BLUE}[INFO]${NC} Installing QEMU Emulation Toolkit..."
 
-    sudo apt-get update -y
-    sudo apt-get install -y \
-        qemu-system-x86 \
-        qemu-utils \
-        cloud-image-utils \
-        wget curl openssl
-
-    sudo mkdir -p "$VM_DIR"
-    echo -e "${GREEN}[OK] Dependencies ready.${NC}"
-    sleep 1
-}
-
-select_mode() {
-    banner
-    echo -e "${YELLOW}Select Virtualization Mode:${NC}"
-    echo
-    echo "  1) KVM Mode (Hardware Acceleration)"
-    echo "  2) Non-KVM Mode (TCG Emulation)"
-    echo
-
-    read -rp "Choose mode (1-2): " MODE
-
-    case "$MODE" in
-        1)
-            if [[ ! -e /dev/kvm ]]; then
-                fail "KVM is not available. Select Non-KVM mode instead."
-            fi
-            ACCEL_ARGS=(-enable-kvm -cpu host)
-            MODE_NAME="KVM"
-            ;;
-        2)
-            ACCEL_ARGS=(-accel tcg -cpu max)
-            MODE_NAME="Non-KVM"
-            ;;
-        *)
-            fail "Invalid virtualization mode."
-            ;;
-    esac
-}
-
-select_resources() {
-    banner
-    echo -e "${YELLOW}Configure VM Resources:${NC}"
-    echo
-
-    read -rp "RAM in MB (Example: 4096): " RAM
-    require_number "RAM" "$RAM"
-    (( RAM >= 512 )) || fail "Minimum RAM is 512 MB."
-
-    read -rp "CPU Cores (Example: 2): " CORES
-    require_number "CPU Cores" "$CORES"
-    (( CORES >= 1 )) || fail "At least 1 CPU core is required."
-
-    read -rp "Disk Size in GB (Example: 20): " DISK_SIZE
-    require_number "Disk Size" "$DISK_SIZE"
-    (( DISK_SIZE >= 5 )) || fail "Minimum disk size is 5 GB."
-
-    read -rp "SSH Host Port [2222]: " SSH_PORT
-    SSH_PORT=${SSH_PORT:-2222}
-    require_number "SSH Port" "$SSH_PORT"
-    (( SSH_PORT >= 1024 && SSH_PORT <= 65535 )) || fail "Invalid SSH port."
-}
-
-select_os() {
-    banner
-    echo -e "${YELLOW}Select Operating System:${NC}"
-    echo
-    echo "  1) Ubuntu 22.04"
-    echo "  2) Ubuntu 24.04"
-    echo "  3) Debian 11"
-    echo "  4) Debian 12"
-    echo
-
-    read -rp "Choose OS (1-4): " OS
-
-    case "$OS" in
-        1)
-            OS_NAME="ubuntu22"
-            IMAGE_URL="https://cloud-images.ubuntu.com/jammy/current/jammy-server-cloudimg-amd64.img"
-            ;;
-        2)
-            OS_NAME="ubuntu24"
-            IMAGE_URL="https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img"
-            ;;
-        3)
-            OS_NAME="debian11"
-            IMAGE_URL="https://cloud.debian.org/images/cloud/bullseye/latest/debian-11-generic-amd64.qcow2"
-            ;;
-        4)
-            OS_NAME="debian12"
-            IMAGE_URL="https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-generic-amd64.qcow2"
-            ;;
-        *)
-            fail "Invalid OS selection."
-            ;;
-    esac
-}
-
-configure_login() {
-    echo
-    echo -e "${YELLOW}Configure VM Login:${NC}"
-
-    read -rp "Username [onion]: " VM_USER
-    VM_USER=${VM_USER:-onion}
-
-    [[ "$VM_USER" =~ ^[a-z_][a-z0-9_-]*$ ]] || fail "Invalid username."
-
-    read -rsp "Set VM Password: " VM_PASS
-    echo
-    [[ -n "$VM_PASS" ]] || fail "Password cannot be empty."
-
-    PASSWORD_HASH=$(openssl passwd -6 "$VM_PASS")
-    unset VM_PASS
-}
-
-prepare_disk() {
-    DISK_PATH="$VM_DIR/${OS_NAME}.qcow2"
-    SEED_PATH="$VM_DIR/${OS_NAME}-seed.iso"
-
-    if [[ ! -f "$DISK_PATH" ]]; then
-        echo -e "${BLUE}[INFO] Downloading $OS_NAME image...${NC}"
-        sudo wget -c --show-progress "$IMAGE_URL" -O "$DISK_PATH"
-
-        echo -e "${BLUE}[INFO] Expanding disk to ${DISK_SIZE}GB...${NC}"
-        sudo qemu-img resize "$DISK_PATH" "${DISK_SIZE}G"
-    else
-        echo -e "${YELLOW}[INFO] Existing VM disk found. Keeping its current size and data.${NC}"
+        sudo apt-get update -y &&
+        sudo apt-get install -y \
+            qemu-system-x86 \
+            qemu-utils \
+            wget curl screen
     fi
 
-    echo -e "${BLUE}[INFO] Creating cloud-init login configuration...${NC}"
-
-    TMP_CONFIG=$(mktemp)
-    cat > "$TMP_CONFIG" <<EOF
-#cloud-config
-users:
-  - name: ${VM_USER}
-    groups: [sudo]
-    shell: /bin/bash
-    sudo: ALL=(ALL) NOPASSWD:ALL
-    lock_passwd: false
-    passwd: '${PASSWORD_HASH}'
-
-ssh_pwauth: true
-disable_root: true
-EOF
-
-    sudo cloud-localds "$SEED_PATH" "$TMP_CONFIG"
-    rm -f "$TMP_CONFIG"
+    sudo mkdir -p "$STORAGE_DIR"
 }
 
-start_vm() {
-    banner
+show_main_menu() {
+    clear
+    show_branding_banner
 
-    echo -e "${GREEN}Starting ONION VM...${NC}"
+    echo -e "📋 ${YELLOW}Main Menu:${NC}"
     echo
-    echo " OS:       $OS_NAME"
-    echo " Mode:     $MODE_NAME"
-    echo " RAM:      ${RAM} MB"
-    echo " CPU:      $CORES Cores"
-    echo " Disk:     ${DISK_SIZE} GB (new disks only)"
-    echo " SSH Port: $SSH_PORT"
-    echo " Username: $VM_USER"
-    echo
-    echo -e "${YELLOW}Stop VM: Press Ctrl+A, then X${NC}"
+    echo -e " ${GREEN}1)${NC} 🆕 Create a new VM"
+    echo -e " ${GREEN}2)${NC} 📜 List Created VMs"
+    echo -e " ${GREEN}3)${NC} 🛑 Stop a Running VM"
+    echo -e " ${GREEN}4)${NC} 🚀 Start a Stopped VM"
+    echo -e " ${GREEN}5)${NC} ❌ Delete a VM"
+    echo -e " ${RED}0)${NC} 👋 Exit"
     echo
 
-    sleep 2
+    echo -ne "🎯 ${RED}[INPUT]${NC} Enter your choice: "
+    read -r main_choice
 
-    sudo qemu-system-x86_64 \
-        "${ACCEL_ARGS[@]}" \
-        -machine q35 \
-        -smp "$CORES" \
-        -m "$RAM" \
-        -drive "file=$DISK_PATH,if=virtio,format=qcow2" \
-        -drive "file=$SEED_PATH,media=cdrom,readonly=on" \
-        -netdev "user,id=net0,hostfwd=tcp::${SSH_PORT}-:22" \
-        -device virtio-net-pci,netdev=net0 \
-        -nographic
-}
-
-main_menu() {
-    banner
-    echo -e "${YELLOW}Main Menu:${NC}"
-    echo
-    echo "  1) Create New VM"
-    echo "  0) Exit"
-    echo
-
-    read -rp "Enter choice: " CHOICE
-
-    case "$CHOICE" in
-        1)
-            select_mode
-            select_resources
-            select_os
-            configure_login
-            prepare_disk
-            start_vm
-            ;;
+    case "$main_choice" in
+        1) show_os_menu ;;
+        2) list_vms ;;
+        3) stop_vm ;;
+        4) start_vm ;;
+        5) delete_vm ;;
         0)
-            echo "Thank you for using ONION VM!"
+            echo -e "\n👋 Thank you for using ONION VM!"
             exit 0
             ;;
         *)
-            echo -e "${RED}Invalid option.${NC}"
+            echo -e "\n❌ Invalid option."
             sleep 1
-            main_menu
+            show_main_menu
             ;;
     esac
 }
 
-install_dependencies
-main_menu
+deploy_qemu_vm() {
+    local os_label="$1"
+    local image_url="$2"
+
+    echo
+    echo -ne "💾 Enter a custom unique VM name (e.g. myvm1): "
+    read -r vm_name
+
+    if [[ -z "$vm_name" ]]; then
+        vm_name="${os_label}_vm"
+    fi
+
+    if ! validate_vm_name "$vm_name"; then
+        echo -e "${RED}❌ Invalid VM name. Use letters, numbers, _ or - only.${NC}"
+        pause_menu
+        show_main_menu
+        return
+    fi
+
+    local disk_path="${STORAGE_DIR}/${vm_name}.qcow2"
+
+    if session_running "$vm_name"; then
+        echo -e "${RED}❌ VM '$vm_name' is already running!${NC}"
+        pause_menu
+        show_main_menu
+        return
+    fi
+
+    if [[ -f "$disk_path" ]]; then
+        echo -e "${RED}❌ A VM with this name already exists!${NC}"
+        pause_menu
+        show_main_menu
+        return
+    fi
+
+    echo
+    echo -e "⏳ ${CYAN}Setting up ${WHITE}$vm_name${NC}"
+    echo -e "⚡ Powered by not Mr Onion"
+    echo
+
+    echo -e "📦 ${BLUE}[INFO]${NC} Downloading OS image..."
+
+    if ! sudo wget -q --show-progress "$image_url" -O "$disk_path"; then
+        sudo rm -f "$disk_path"
+        echo -e "${RED}❌ Image download failed!${NC}"
+        pause_menu
+        show_main_menu
+        return
+    fi
+
+    echo -e "💾 ${BLUE}[INFO]${NC} Expanding disk by 20GB..."
+
+    if ! sudo qemu-img resize "$disk_path" +20G; then
+        echo -e "${RED}❌ Disk resize failed!${NC}"
+        pause_menu
+        show_main_menu
+        return
+    fi
+
+    echo
+    echo -e "🚀 ${BLUE}[INFO]${NC} Launching VM in background..."
+
+    if sudo screen -dmS "${SESSION_PREFIX}${vm_name}" \
+        qemu-system-x86_64 \
+        -hda "$disk_path" \
+        -m 32G \
+        -nographic \
+        -netdev user,id=net0,hostfwd=tcp::2222-:22 \
+        -device e1000,netdev=net0 \
+        -accel tcg; then
+
+        echo
+        echo -e "${GREEN}✓ VM $vm_name initiated successfully!${NC}"
+        echo -e "${CYAN}📌 SSH Port: 2222${NC}"
+        echo -e "${CYAN}📌 RAM: 32GB${NC}"
+    else
+        echo -e "${RED}❌ Failed to launch VM.${NC}"
+    fi
+
+    sleep 2
+    show_main_menu
+}
+
+list_vms() {
+    clear
+    show_branding_banner
+
+    echo -e "📜 ${YELLOW}ONION VM - Virtual Machines${NC}"
+    echo -e "------------------------------------------------"
+
+    shopt -s nullglob
+    local files=("$STORAGE_DIR"/*.qcow2)
+
+    if [[ ${#files[@]} -eq 0 ]]; then
+        echo -e "   No VMs found."
+    else
+        printf "%-25s %-15s\n" "VM Name" "Status"
+        printf "%-25s %-15s\n" "-------" "------"
+
+        for f in "${files[@]}"; do
+            local name
+            name=$(basename "$f" .qcow2)
+
+            if session_running "$name"; then
+                printf "%-25s ${GREEN}%-15s${NC}\n" "$name" "RUNNING"
+            else
+                printf "%-25s ${RED}%-15s${NC}\n" "$name" "STOPPED"
+            fi
+        done
+    fi
+
+    echo -e "------------------------------------------------"
+    pause_menu
+    show_main_menu
+}
+
+stop_vm() {
+    echo
+    echo -ne "🛑 Enter VM name to STOP: "
+    read -r vm_name
+
+    if ! validate_vm_name "$vm_name"; then
+        echo -e "${RED}❌ Invalid VM name.${NC}"
+    elif session_running "$vm_name"; then
+        sudo screen -S "${SESSION_PREFIX}${vm_name}" -X quit
+        echo -e "${GREEN}✓ VM $vm_name stopped successfully.${NC}"
+    else
+        echo -e "${RED}❌ VM is not running or doesn't exist.${NC}"
+    fi
+
+    sleep 2
+    show_main_menu
+}
+
+start_vm() {
+    echo
+    echo -ne "🚀 Enter VM name to START: "
+    read -r vm_name
+
+    if ! validate_vm_name "$vm_name"; then
+        echo -e "${RED}❌ Invalid VM name.${NC}"
+        sleep 2
+        show_main_menu
+        return
+    fi
+
+    local disk_path="${STORAGE_DIR}/${vm_name}.qcow2"
+
+    if [[ -f "$disk_path" ]]; then
+        if session_running "$vm_name"; then
+            echo -e "${YELLOW}⚠️ VM is already running!${NC}"
+        else
+            sudo screen -dmS "${SESSION_PREFIX}${vm_name}" \
+                qemu-system-x86_64 \
+                -hda "$disk_path" \
+                -m 32G \
+                -nographic \
+                -netdev user,id=net0,hostfwd=tcp::2222-:22 \
+                -device e1000,netdev=net0 \
+                -accel tcg
+
+            echo -e "${GREEN}✓ VM $vm_name started successfully!${NC}"
+        fi
+    else
+        echo -e "${RED}❌ Disk image not found!${NC}"
+    fi
+
+    sleep 2
+    show_main_menu
+}
+
+delete_vm() {
+    echo
+    echo -ne "❌ Enter VM name to DELETE: "
+    read -r vm_name
+
+    if ! validate_vm_name "$vm_name"; then
+        echo -e "${RED}❌ Invalid VM name.${NC}"
+        sleep 2
+        show_main_menu
+        return
+    fi
+
+    local disk_path="${STORAGE_DIR}/${vm_name}.qcow2"
+
+    if [[ -f "$disk_path" ]]; then
+        echo
+        echo -e "${RED}⚠️ WARNING: This will permanently delete the VM disk and its data!${NC}"
+        read -rp "Type YES to confirm deletion: " confirm
+
+        if [[ "$confirm" == "YES" ]]; then
+            if session_running "$vm_name"; then
+                sudo screen -S "${SESSION_PREFIX}${vm_name}" -X quit
+            fi
+
+            sudo rm -f -- "$disk_path"
+            echo -e "${GREEN}✓ VM $vm_name deleted completely.${NC}"
+        else
+            echo -e "${YELLOW}Deletion cancelled.${NC}"
+        fi
+    else
+        echo -e "${RED}❌ VM not found.${NC}"
+    fi
+
+    sleep 2
+    show_main_menu
+}
+
+show_os_menu() {
+    clear
+    show_branding_banner
+
+    echo -e "🌐 ${BLUE}[INFO]${NC} Select an OS template:"
+    echo
+    echo -e " ${GREEN}1)${NC} 🐧 Ubuntu 22.04"
+    echo -e " ${GREEN}2)${NC} 🐧 Ubuntu 24.04"
+    echo -e " ${GREEN}3)${NC} 🌀 Debian 12"
+    echo -e " ${GREEN}4)${NC} 🖥️ Proxmox VE (Debian base image)"
+    echo -e " ${RED}0)${NC} ↩️ Back"
+    echo
+
+    echo -ne "🎯 ${RED}[INPUT]${NC} Enter your choice: "
+    read -r os_choice
+
+    case "$os_choice" in
+        1)
+            deploy_qemu_vm "ubuntu22" \
+            "https://cloud-images.ubuntu.com/jammy/current/jammy-server-cloudimg-amd64-disk-kvm.img"
+            ;;
+        2)
+            deploy_qemu_vm "ubuntu24" \
+            "https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img"
+            ;;
+        3)
+            deploy_qemu_vm "debian12" \
+            "https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-generic-amd64.qcow2"
+            ;;
+        4)
+            deploy_qemu_vm "proxmox" \
+            "https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-generic-amd64.qcow2"
+            ;;
+        0)
+            show_main_menu
+            ;;
+        *)
+            echo -e "❌ Invalid choice!"
+            sleep 1
+            show_os_menu
+            ;;
+    esac
+}
+
+# ==========================================
+#              START ONION VM
+# ==========================================
+
+init_system_check
+show_main_menu
