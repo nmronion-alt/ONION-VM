@@ -9,6 +9,8 @@ YELLOW='\033[1;33m'
 WHITE='\033[1;37m'
 NC='\033[0m' # No Color
 
+STORAGE_DIR="/var/lib/ONION VM"
+
 # Centralized Branding Header
 show_branding_banner() {
     echo -e "${CYAN}┌────────────────────────────────────────┐${NC}"
@@ -17,19 +19,15 @@ show_branding_banner() {
     echo -e "${CYAN}│          ${WHITE}ADVANCED HOSTING${CYAN}              │${NC}"
     echo -e "${CYAN}│                                        │${NC}"
     echo -e "${CYAN}└────────────────────────────────────────┘${NC}"
-    echo -e "         ${WHITE}Powered by DeupGaming${NC}\n"
+    echo -e "         ${WHITE}Powered by ONION VM${NC}\n"
 }
 
-# Ensure dependencies and the custom DeupGaming path are initialized
 init_system_check() {
-    clear
-    show_branding_banner
     if ! command -v qemu-system-x86_64 &> /dev/null; then
         echo -e "🔧 ${BLUE}[INFO]${NC} Installing QEMU Emulation Toolkit..."
-        sudo apt-get update -y && sudo apt-get install -y qemu-system-x86 qemu-utils wget curl > /dev/null 2>&1
+        sudo apt-get update -y && sudo apt-get install -y qemu-system-x86 qemu-utils wget curl screen > /dev/null 2>&1
     fi
-    # Custom centralized storage directory replacing all old path schemes
-    sudo mkdir -p /var/lib/deupgaming
+    sudo mkdir -p "$STORAGE_DIR"
 }
 
 show_main_menu() {
@@ -37,102 +35,164 @@ show_main_menu() {
     show_branding_banner
     echo -e "📋 ${YELLOW}Main Menu:${NC}"
     echo -e " 1) 🆕 Create a new VM"
+    echo -e " 2) 📜 List Created VMs"
+    echo -e " 3) 🛑 Stop a Running VM"
+    echo -e " 4) 🚀 Start a Stopped VM"
+    echo -e " 5) ❌ Delete a VM"
     echo -e " 0) 👋 Exit"
     echo ""
     echo -ne "🎯 ${RED}[INPUT]${NC} 🎯 Enter your choice: "
     read -r main_choice
 
-    if [ "$main_choice" = "1" ]; then
-        show_os_menu
-    elif [ "$main_choice" = "0" ]; then
-        echo -e "\n👋 Exiting... Thank you for using DeupGaming!"
-        exit 0
-    else
-        echo -e "\n❌ Invalid option. Please try again."
-        sleep 1
-        show_main_menu
-    fi
+    case $main_choice in
+        1) show_os_menu ;;
+        2) list_vms ;;
+        3) stop_vm ;;
+        4) start_vm ;;
+        5) delete_vm ;;
+        0) echo -e "\n👋 Exiting... Thank you for using ONION VM!"; exit 0 ;;
+        *) echo -e "\n❌ Invalid option."; sleep 1; show_main_menu ;;
+    esac
 }
 
 deploy_qemu_vm() {
     local os_label=$1
     local image_url=$2
-    local disk_path="/var/lib/deupgaming/${os_label}.qcow2"
+    
+    echo -ne "💾 Enter a custom unique name for this VM (e.g., myvm1): "
+    read -r vm_name
+    if [ -z "$vm_name" ]; then vm_name="${os_label}_vm"; fi
 
-    echo -e "⏳ Setting up $os_label... Powered by DeupGaming"
+    local disk_path="${STORAGE_DIR}/${vm_name}.qcow2"
 
-    # Download image template safely to the new storage path if missing
+    # Strict running process verification
+    if sudo screen -list | grep -q "deup_${vm_name}"; then
+        echo -e "${RED}❌ Error: A VM named '$vm_name' is already running!${NC}"
+        echo -e "${YELLOW}👉 Please stop it first or choose a different name.${NC}"
+        read -p "Press Enter to return..."
+        show_main_menu
+    fi
+
+    echo -e "⏳ Setting up $vm_name... Powered by ONION VM"
+    
     if [ ! -f "$disk_path" ]; then
-        echo -e "📦 ${BLUE}[INFO]${NC} Downloading official template for $os_label..."
+        echo -e "📦 ${BLUE}[INFO]${NC} Downloading template archive..."
         sudo wget -q --show-progress "$image_url" -O "$disk_path"
-        
-        # Expand storage allocation to ensure smooth configuration steps inside the virtual space
-        echo -e "⚙️ ${BLUE}[INFO]${NC} Expanding virtual disk allocation to 20GB..."
         sudo qemu-img resize "$disk_path" +20G > /dev/null 2>&1
     fi
 
-    echo -e "🚀 ${GREEN}Starting QEMU Virtualization Engine...${NC}"
-    echo -e "${YELLOW}👉 Press 'Ctrl + A' then 'X' to terminate the VM workspace session anytime.${NC}\n"
-    sleep 2
-
-    # Run system with hardware translation fallback layer active
-    sudo qemu-system-x86_64 \
+    # Launching with background detached screen layer
+    sudo screen -dmS "deup_${vm_name}" qemu-system-x86_64 \
         -hda "$disk_path" \
         -m 32G \
         -nographic \
         -netdev user,id=net0,hostfwd=tcp::2222-:22 \
         -device e1000,netdev=net0 \
         -accel tcg
+
+    echo -e "${GREEN}✓ VM $vm_name initiated successfully in the background!${NC}"
+    sleep 2 && show_main_menu
+}
+
+list_vms() {
+    clear
+    show_branding_banner
+    echo -e "📜 ${YELLOW}Active ONION VM Virtual Machines:${NC}"
+    echo -e "------------------------------------------------"
+    
+    local files=("${STORAGE_DIR}"/*.qcow2)
+    if [ ! -e "${files[0]}" ]; then
+        echo -e "   No VMs found."
+    else
+        printf "%-20s %-15s\n" "VM Name" "Status"
+        printf "%-20s %-15s\n" "-------" "------"
+        for f in "${STORAGE_DIR}"/*.qcow2; do
+            local name=$(basename "$f" .qcow2)
+            if sudo screen -list | grep -q "deup_${name}"; then
+                printf "%-20s ${GREEN}%-15s${NC}\n" "$name" "RUNNING"
+            else
+                printf "%-20s ${RED}%-15s${NC}\n" "$name" "STOPPED"
+            fi
+        done
+    fi
+    echo -e "------------------------------------------------"
+    read -p "Press Enter to return to main menu..." && show_main_menu
+}
+
+stop_vm() {
+    echo -ne "🛑 Enter the name of the VM to STOP: "
+    read -r vm_name
+    if sudo screen -list | grep -q "deup_${vm_name}"; then
+        sudo screen -S "deup_${vm_name}" -X quit
+        echo -e "${GREEN}✓ VM $vm_name has been safely stopped and disk lock released.${NC}"
+    else
+        echo -e "${RED}❌ VM is not running or doesn't exist.${NC}"
+    fi
+    sleep 2 && show_main_menu
+}
+
+start_vm() {
+    echo -ne "🚀 Enter the name of the VM to START: "
+    read -r vm_name
+    local disk_path="${STORAGE_DIR}/${vm_name}.qcow2"
+
+    if [ -f "$disk_path" ]; then
+        if sudo screen -list | grep -q "deup_${vm_name}"; then
+            echo -e "${YELLOW}⚠️ VM is already active and locked!${NC}"
+        else
+            sudo screen -dmS "deup_${vm_name}" qemu-system-x86_64 \
+                -hda "$disk_path" \
+                -m 32G \
+                -nographic \
+                -netdev user,id=net0,hostfwd=tcp::2222-:22 \
+                -device e1000,netdev=net0 \
+                -accel tcg
+            echo -e "${GREEN}✓ VM $vm_name started successfully in the background.${NC}"
+        fi
+    else
+        echo -e "${RED}❌ Disk image not found!${NC}"
+    fi
+    sleep 2 && show_main_menu
+}
+
+delete_vm() {
+    echo -ne "❌ Enter the name of the VM to DELETE permanently: "
+    read -r vm_name
+    local disk_path="${STORAGE_DIR}/${vm_name}.qcow2"
+
+    if [ -f "$disk_path" ]; then
+        sudo screen -S "deup_${vm_name}" -X quit > /dev/null 2>&1
+        sudo rm -f "$disk_path"
+        echo -e "${GREEN}✓ VM $vm_name deleted completely.${NC}"
+    else
+        echo -e "${RED}❌ VM not found.${NC}"
+    fi
+    sleep 2 && show_main_menu
 }
 
 show_os_menu() {
     clear
     show_branding_banner
-    echo -e "🎯 ${RED}[INPUT]${NC} 🎯 Enter your choice: 1"
-    echo -e "📋 ${BLUE}[INFO]${NC} 🆕 Creating a new VM"
     echo -e "📋 ${BLUE}[INFO]${NC} 🌐 Select an OS template to boot:"
     echo " 1) Ubuntu 22.04"
     echo " 2) Ubuntu 24.04"
-    echo " 3) Debian 11"
-    echo " 4) Debian 12"
-    echo " 5) AlmaLinux 9"
-    echo " 6) Rocky Linux 9"
-    echo " 7) Proxmox VE (Virtual Environment Base)"
+    echo " 3) Debian 12"
+    echo " 4) Proxmox VE (Base)"
+    echo " 0) Back"
     echo ""
-    echo -ne "🎯 ${RED}[INPUT]${NC} 🎯 Enter your choice (1-7): "
+    echo -ne "🎯 ${RED}[INPUT]${NC} 🎯 Enter your choice: "
     read -r os_choice
 
-    echo -e ""
     case $os_choice in
-        1)
-            deploy_qemu_vm "ubuntu22" "https://cloud-images.ubuntu.com/jammy/current/jammy-server-cloudimg-amd64-disk-kvm.img"
-            ;;
-        2)
-            deploy_qemu_vm "ubuntu24" "https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img"
-            ;;
-        3)
-            deploy_qemu_vm "debian11" "https://cloud.debian.org/images/cloud/bullseye/latest/debian-11-generic-amd64.qcow2"
-            ;;
-        4)
-            deploy_qemu_vm "debian12" "https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-generic-amd64.qcow2"
-            ;;
-        5)
-            deploy_qemu_vm "almalinux9" "https://repo.almalinux.org/almalinux/9/cloud/x86_64/images/AlmaLinux-9-GenericCloud-latest.x86_64.qcow2"
-            ;;
-        6)
-            deploy_qemu_vm "rockylinux9" "https://dl.rockylinux.org/pub/rocky/9/images/x86_64/Rocky-9-GenericCloud-Base.latest.x86_64.qcow2"
-            ;;
-        7)
-            deploy_qemu_vm "proxmox_ve" "https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-generic-amd64.qcow2"
-            ;;
-        *)
-            echo -e "❌ Invalid choice! Returning to main menu..."
-            sleep 1.5
-            show_main_menu
-            ;;
+        1) deploy_qemu_vm "ubuntu22" "https://cloud-images.ubuntu.com/jammy/current/jammy-server-cloudimg-amd64-disk-kvm.img" ;;
+        2) deploy_qemu_vm "ubuntu24" "https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img" ;;
+        3) deploy_qemu_vm "debian12" "https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-generic-amd64.qcow2" ;;
+        4) deploy_qemu_vm "proxmox" "https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-generic-amd64.qcow2" ;;
+        0) show_main_menu ;;
+        *) echo -e "❌ Invalid choice!"; sleep 1; show_os_menu ;;
     esac
 }
 
-# Run the toolchain
+# Run the complete workflow
 init_system_check
 show_main_menu
